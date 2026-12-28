@@ -98,25 +98,44 @@ class _FakeQuery:
         return SimpleNamespace(data=[dict(r) for r in matched])
 
 
+class _FakeStorageBucket:
+    def __init__(self, bucket: str) -> None:
+        self.bucket = bucket
+        self.downloads: list[tuple[str, str]] = []
+        self.uploads: list[tuple[str, str, bytes, dict | None]] = []
+
+    def download(self, key: str) -> bytes:
+        self.downloads.append((self.bucket, key))
+        return b"fake-raw-video"
+
+    def upload(self, path: str, file: object, file_options: dict | None = None) -> dict[str, str]:
+        data = file.read() if hasattr(file, "read") else bytes(file)  # type: ignore[arg-type]
+        self.uploads.append((self.bucket, path, data, file_options))
+        return {"path": path}
+
+    def create_signed_url(self, key: str, expires_in: int) -> dict[str, str]:
+        return {
+            "signedURL": f"https://example.supabase.co/storage/v1/object/sign/{self.bucket}/{key}?exp={expires_in}"
+        }
+
+
+class _FakeStorage:
+    def __init__(self) -> None:
+        self.buckets: dict[str, _FakeStorageBucket] = {}
+
+    def from_(self, bucket: str) -> _FakeStorageBucket:
+        if bucket not in self.buckets:
+            self.buckets[bucket] = _FakeStorageBucket(bucket)
+        return self.buckets[bucket]
+
+
 class _FakeSupabase:
     def __init__(self, initial: dict[str, list[dict]]) -> None:
         self.store = initial
+        self.storage = _FakeStorage()
 
     def table(self, name: str) -> _FakeQuery:
         return _FakeQuery(self.store, name)
-
-
-class _FakeR2:
-    def __init__(self) -> None:
-        self.downloads: list[tuple[str, str, str]] = []
-        self.uploads: list[tuple[str, str, str, dict | None]] = []
-
-    def download_file(self, bucket: str, key: str, dest: str) -> None:
-        self.downloads.append((bucket, key, dest))
-        Path(dest).write_bytes(b"fake-raw-video")
-
-    def upload_file(self, src: str, bucket: str, key: str, ExtraArgs: dict | None = None) -> None:
-        self.uploads.append((src, bucket, key, ExtraArgs))
 
 
 class UnitTests(unittest.TestCase):
@@ -190,21 +209,20 @@ class UnitTests(unittest.TestCase):
                     {
                         "id": "clip-new",
                         "protocol_id": "proto-1",
-                        "r2_raw_key": "raw/new.mp4",
+                        "r2_raw_key": "user-1/proto-1/new.mp4",
                         "status": "uploaded",
                         "created_at": "2026-01-02T00:00:00Z",
                     },
                     {
                         "id": "clip-old",
                         "protocol_id": "proto-1",
-                        "r2_raw_key": "raw/old.mp4",
+                        "r2_raw_key": "user-1/proto-1/old.mp4",
                         "status": "uploaded",
                         "created_at": "2026-01-01T00:00:00Z",
                     },
                 ],
             }
         )
-        r2 = _FakeR2()
 
         claimed = qa_worker.claim_next_uploaded_clip(db)
         self.assertIsNotNone(claimed)
@@ -223,20 +241,35 @@ class UnitTests(unittest.TestCase):
             "failure_reasons": [],
             "output_proxy_path": "/tmp/proxy.mp4",
         }
-        with patch.object(qa_worker, "analyze_and_process_video", return_value=fake_metrics):
-            result = qa_worker.process_clip(db, r2, "pov-bucket", claimed)  # type: ignore[arg-type]
 
+        def _fake_analyze(_in_path: object, out_path: object, _thresholds: object) -> dict:
+            Path(out_path).write_bytes(b"fake-proxy-video")  # type: ignore[arg-type]
+            return fake_metrics
+
+        with patch.object(qa_worker, "analyze_and_process_video", side_effect=_fake_analyze):
+            result = qa_worker.process_clip(db, "pov-clips", claimed)  # type: ignore[arg-type]
+
+        bucket = db.storage.from_("pov-clips")
         self.assertEqual(result["status"], "ready_for_annotation")
         self.assertEqual(result["r2_proxy_key"], "proxies/clip-old.mp4")
         self.assertNotIn("output_proxy_path", result["qa_metrics"])
-        self.assertEqual(len(r2.uploads), 1)
-        self.assertEqual(r2.uploads[0][2], "proxies/clip-old.mp4")
+        self.assertEqual(bucket.downloads, [("pov-clips", "user-1/proto-1/old.mp4")])
+        self.assertEqual(len(bucket.uploads), 1)
+        self.assertEqual(bucket.uploads[0][1], "proxies/clip-old.mp4")
+        self.assertEqual(bucket.uploads[0][2], b"fake-proxy-video")
+        self.assertEqual(bucket.uploads[0][3], {"content-type": "video/mp4", "upsert": "true"})
+
+        presign_fn = export_dataset._create_presign_fn(db, "pov-clips", 3600)
+        self.assertIn(
+            "https://example.supabase.co/storage/v1/object/sign/pov-clips/proxies/clip-old.mp4?exp=3600",
+            presign_fn("proxies/clip-old.mp4"),
+        )
 
         claimed_next = qa_worker.claim_next_uploaded_clip(db)
         self.assertIsNotNone(claimed_next)
         self.assertEqual(claimed_next["id"], "clip-new")  # type: ignore[index]
         with patch.object(qa_worker, "analyze_and_process_video", side_effect=RuntimeError("boom")):
-            err_result = qa_worker.process_clip(db, r2, "pov-bucket", claimed_next)  # type: ignore[arg-type]
+            err_result = qa_worker.process_clip(db, "pov-clips", claimed_next)  # type: ignore[arg-type]
         self.assertEqual(err_result["status"], "pre_qa_failed")
         self.assertIn("worker_error: boom", err_result["rejection_reason"])
 
@@ -439,7 +472,7 @@ class ParquetExportTests(unittest.TestCase):
                 clips=clips,
                 annotations=annotations,
                 protocols=protocols,
-                presign_fn=lambda k: f"https://example.r2.invalid/{k}?sig=ok",
+                presign_fn=lambda k: f"https://example.supabase.co/storage/v1/object/sign/pov-clips/{k}?sig=ok",
             )
             self.assertEqual(manifest["clip_count"], 1)
             self.assertEqual(manifest["annotation_count"], 2)
@@ -449,7 +482,10 @@ class ParquetExportTests(unittest.TestCase):
             clips_df = pd.read_parquet(Path(tmp_dir) / "clips.parquet")
             anns_df = pd.read_parquet(Path(tmp_dir) / "annotations.parquet")
             self.assertEqual(len(clips_df), 1)
-            self.assertEqual(clips_df.loc[0, "raw_url"], "https://example.r2.invalid/raw/clip-1.mp4?sig=ok")
+            self.assertEqual(
+                clips_df.loc[0, "raw_url"],
+                "https://example.supabase.co/storage/v1/object/sign/pov-clips/raw/clip-1.mp4?sig=ok",
+            )
             self.assertEqual(len(anns_df), 2)
             self.assertAlmostEqual(float(anns_df.loc[0, "segment_duration_sec"]), 4.25)
             self.assertAlmostEqual(float(anns_df.loc[1, "segment_duration_sec"]), 5.75)

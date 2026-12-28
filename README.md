@@ -24,7 +24,7 @@ cp .env.example .env
 # 5. Run offline verification tests
 python test_local_qa.py
 
-# 6. Run Auto-QA worker against Supabase + Cloudflare R2
+# 6. Run Auto-QA worker against Supabase + Supabase Storage
 python qa_worker.py
 # python qa_worker.py --once
 # python qa_worker.py --local-input /path/to/raw.mp4 --local-output /path/to/proxy.mp4

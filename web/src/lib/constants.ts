@@ -1,5 +1,10 @@
 import type { ClipStatus, UserRole } from "@/lib/types";
 
+export const STORAGE_BUCKET = "pov-clips";
+// Supabase Free plan enforces a 50 MB global Storage upload cap per file.
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_UPLOAD_LABEL = "50 MB";
+
 export const ROLE_HOME: Record<UserRole, string> = {
   admin: "/admin",
   qa: "/qa",

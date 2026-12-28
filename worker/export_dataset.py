@@ -39,29 +39,21 @@ def _create_supabase_client() -> Any:
     )
 
 
-def _create_presign_fn(expires_in: int) -> Callable[[str], str]:
-    import boto3
+DEFAULT_STORAGE_BUCKET = "pov-clips"
 
-    endpoint = os.getenv("R2_ENDPOINT_URL", "").strip()
-    if not endpoint:
-        account_id = os.environ["R2_ACCOUNT_ID"].strip()
-        endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
 
-    bucket = os.environ["R2_BUCKET_NAME"].strip()
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"].strip(),
-        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
-        region_name=os.getenv("R2_REGION", "auto").strip() or "auto",
-    )
+def _get_storage_bucket() -> str:
+    return os.getenv("SUPABASE_STORAGE_BUCKET", DEFAULT_STORAGE_BUCKET).strip() or DEFAULT_STORAGE_BUCKET
 
+
+def _create_presign_fn(supabase: Any, bucket: str, expires_in: int) -> Callable[[str], str]:
     def _presign(key: str) -> str:
-        return s3.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": bucket, "Key": key},
-            ExpiresIn=expires_in,
-        )
+        resp = supabase.storage.from_(bucket).create_signed_url(key, expires_in)
+        if isinstance(resp, dict):
+            url = resp.get("signedURL") or resp.get("signedUrl") or resp.get("signed_url")
+            if url:
+                return str(url)
+        raise RuntimeError(f"Supabase Storage did not return a signed URL for {key}: {resp}")
 
     return _presign
 
@@ -293,7 +285,11 @@ def fetch_and_export(
         )
         annotations.extend(batch)
 
-    presign_fn = _create_presign_fn(presign_expires_sec) if include_presigned_urls else None
+    presign_fn = (
+        _create_presign_fn(supabase, _get_storage_bucket(), presign_expires_sec)
+        if include_presigned_urls
+        else None
+    )
     return export_to_parquet(
         output_dir=output_dir,
         clips=clips,
@@ -315,7 +311,7 @@ def main() -> None:
     parser.add_argument(
         "--include-presigned-urls",
         action="store_true",
-        help="Include temporary R2 presigned GET URLs in clips.parquet",
+        help="Include temporary Supabase Storage signed URLs in clips.parquet",
     )
     parser.add_argument(
         "--presign-expires-sec",

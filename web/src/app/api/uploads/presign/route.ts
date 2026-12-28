@@ -1,8 +1,10 @@
-import { PutObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { NextResponse } from "next/server";
-import { isUserRole } from "@/lib/constants";
-import { getR2Config } from "@/lib/r2";
+import {
+  isUserRole,
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_LABEL,
+  STORAGE_BUCKET,
+} from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -11,12 +13,11 @@ export const dynamic = "force-dynamic";
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const PRESIGN_EXPIRES_SEC = 900;
-
 interface PresignRequestBody {
   protocol_id?: unknown;
   filename?: unknown;
   contentType?: unknown;
+  size?: unknown;
 }
 
 export async function POST(request: Request) {
@@ -60,6 +61,10 @@ export async function POST(request: Request) {
     typeof body.filename === "string" ? body.filename.trim() : "";
   const rawContentType =
     typeof body.contentType === "string" ? body.contentType.trim() : "";
+  const fileSize =
+    typeof body.size === "number" && Number.isFinite(body.size)
+      ? body.size
+      : null;
 
   if (!UUID_REGEX.test(protocolId)) {
     return NextResponse.json(
@@ -83,6 +88,15 @@ export async function POST(request: Request) {
     );
   }
 
+  if (fileSize !== null && fileSize > MAX_UPLOAD_BYTES) {
+    return NextResponse.json(
+      {
+        error: `File exceeds the ${MAX_UPLOAD_LABEL} upload limit on the Supabase Free plan. Trim or compress the clip under ${MAX_UPLOAD_LABEL}.`,
+      },
+      { status: 413 },
+    );
+  }
+
   const { data: protocol } = await supabase
     .from("protocols")
     .select("id, active")
@@ -97,26 +111,32 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { client, bucket } = getR2Config();
-    const r2RawKey = `raw/${protocolId}/${user.id}/${crypto.randomUUID()}.mp4`;
-    const command = new PutObjectCommand({
-      Bucket: bucket,
-      Key: r2RawKey,
-      ContentType: contentType,
-    });
-    const uploadUrl = await getSignedUrl(client, command, {
-      expiresIn: PRESIGN_EXPIRES_SEC,
-    });
+    // Leading folder segment must match auth.uid() to satisfy pov_clips_insert_own_prefix RLS.
+    const r2RawKey = `${user.id}/${protocolId}/${crypto.randomUUID()}.mp4`;
+    const { data, error } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .createSignedUploadUrl(r2RawKey, { upsert: false });
+
+    if (error || !data?.signedUrl) {
+      return NextResponse.json(
+        { error: error?.message ?? "Failed to create signed upload URL" },
+        { status: 500 },
+      );
+    }
 
     return NextResponse.json({
-      uploadUrl,
+      uploadUrl: data.signedUrl,
+      token: data.token,
+      path: data.path,
       r2_raw_key: r2RawKey,
+      bucket: STORAGE_BUCKET,
       contentType,
-      expiresIn: PRESIGN_EXPIRES_SEC,
     });
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Failed to presign R2 upload";
+      err instanceof Error
+        ? err.message
+        : "Failed to create Supabase Storage signed upload URL";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

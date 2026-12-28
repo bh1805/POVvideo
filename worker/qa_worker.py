@@ -2,7 +2,7 @@
 
 Provides:
 - Pure offline function: analyze_and_process_video(input_path, output_proxy_path, thresholds) -> dict
-- Polling loop syncing uploaded clips from Supabase and Cloudflare R2.
+- Polling loop syncing uploaded clips from Supabase Database and Supabase Storage.
 """
 
 from __future__ import annotations
@@ -640,23 +640,11 @@ def create_supabase_client() -> Any:
     return create_client(url, key)
 
 
-def create_r2_client() -> tuple[Any, str]:
-    import boto3
+DEFAULT_STORAGE_BUCKET = "pov-clips"
 
-    endpoint = os.getenv("R2_ENDPOINT_URL", "").strip()
-    if not endpoint:
-        account_id = os.environ["R2_ACCOUNT_ID"].strip()
-        endpoint = f"https://{account_id}.r2.cloudflarestorage.com"
 
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"].strip(),
-        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
-        region_name=os.getenv("R2_REGION", "auto").strip() or "auto",
-    )
-    bucket = os.environ["R2_BUCKET_NAME"].strip()
-    return s3, bucket
+def get_storage_bucket() -> str:
+    return os.getenv("SUPABASE_STORAGE_BUCKET", DEFAULT_STORAGE_BUCKET).strip() or DEFAULT_STORAGE_BUCKET
 
 
 def claim_next_uploaded_clip(supabase: Any) -> dict[str, Any] | None:
@@ -700,12 +688,13 @@ def fetch_protocol_thresholds(supabase: Any, protocol_id: str | None) -> dict[st
     return rows[0] if rows else {}
 
 
-def process_clip(supabase: Any, s3_client: Any, bucket: str, clip: dict[str, Any]) -> dict[str, Any]:
-    """Download raw clip from R2, run auto-QA + proxy generation, upload proxy, and update DB."""
+def process_clip(supabase: Any, bucket: str, clip: dict[str, Any]) -> dict[str, Any]:
+    """Download raw clip from Supabase Storage, run auto-QA + proxy generation, upload proxy, and update DB."""
     clip_id = clip["id"]
     raw_key = clip["r2_raw_key"]
     proxy_prefix = os.getenv("WORKER_PROXY_PREFIX", "proxies").strip().strip("/")
     proxy_key = f"{proxy_prefix}/{clip_id}.mp4" if proxy_prefix else f"{clip_id}.mp4"
+    storage = supabase.storage.from_(bucket)
 
     logger.info("Processing clip %s (%s)", clip_id, raw_key)
     try:
@@ -716,15 +705,16 @@ def process_clip(supabase: Any, s3_client: Any, bucket: str, clip: dict[str, Any
             raw_path = Path(tmp_dir) / f"raw{raw_suffix}"
             proxy_path = Path(tmp_dir) / "proxy.mp4"
 
-            s3_client.download_file(bucket, raw_key, str(raw_path))
+            raw_bytes = storage.download(raw_key)
+            raw_path.write_bytes(raw_bytes)
             metrics = analyze_and_process_video(raw_path, proxy_path, thresholds)
 
-            s3_client.upload_file(
-                str(proxy_path),
-                bucket,
-                proxy_key,
-                ExtraArgs={"ContentType": "video/mp4"},
-            )
+            with proxy_path.open("rb") as proxy_file:
+                storage.upload(
+                    path=proxy_key,
+                    file=proxy_file,
+                    file_options={"content-type": "video/mp4", "upsert": "true"},
+                )
 
         db_metrics = {k: v for k, v in metrics.items() if k != "output_proxy_path"}
         new_status = "ready_for_annotation" if metrics["passed"] else "pre_qa_failed"
@@ -756,7 +746,7 @@ def process_clip(supabase: Any, s3_client: Any, bucket: str, clip: dict[str, Any
 
 def run_poll_loop(poll_interval_sec: float, once: bool = False) -> None:
     supabase = create_supabase_client()
-    s3_client, bucket = create_r2_client()
+    bucket = get_storage_bucket()
 
     stop_requested = False
 
@@ -772,7 +762,7 @@ def run_poll_loop(poll_interval_sec: float, once: bool = False) -> None:
     while not stop_requested:
         clip = claim_next_uploaded_clip(supabase)
         if clip is not None:
-            process_clip(supabase, s3_client, bucket, clip)
+            process_clip(supabase, bucket, clip)
             if once:
                 break
             continue

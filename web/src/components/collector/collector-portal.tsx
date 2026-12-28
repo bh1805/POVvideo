@@ -15,6 +15,7 @@ import {
 import { MarkdownView } from "@/components/markdown-view";
 import { StatusBadge } from "@/components/status-badge";
 import { VideoPreviewModal } from "@/components/video-preview-modal";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/constants";
 import {
   formatBytes,
   formatDuration,
@@ -121,6 +122,14 @@ export function CollectorPortal({
       return;
     }
 
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setSelectedFile(null);
+      setUploadError(
+        `This file is ${formatBytes(file.size)}, which exceeds the ${MAX_UPLOAD_LABEL} upload limit on the Supabase Free plan. Trim or compress it under ${MAX_UPLOAD_LABEL} (or upgrade to Pro for larger uploads).`,
+      );
+      return;
+    }
+
     setSelectedFile(file);
   }
 
@@ -173,7 +182,7 @@ export function CollectorPortal({
         } else {
           reject(
             new Error(
-              `R2 upload failed with HTTP ${xhr.status}. Verify bucket CORS and credentials.`,
+              `Supabase Storage upload failed with HTTP ${xhr.status}. Check file size (max ${MAX_UPLOAD_LABEL} on Free plan) and bucket policies.`,
             ),
           );
         }
@@ -183,7 +192,7 @@ export function CollectorPortal({
         activeXhrRef.current = null;
         reject(
           new Error(
-            "Network or CORS error during direct R2 upload. Verify bucket CORS allows PUT.",
+            "Network error during direct upload to Supabase Storage.",
           ),
         );
       };
@@ -200,6 +209,12 @@ export function CollectorPortal({
   async function handleStartUpload() {
     if (!selectedFile) {
       setUploadError("Select an MP4 file before uploading.");
+      return;
+    }
+    if (selectedFile.size > MAX_UPLOAD_BYTES) {
+      setUploadError(
+        `This file is ${formatBytes(selectedFile.size)}, which exceeds the ${MAX_UPLOAD_LABEL} upload limit on the Supabase Free plan. Trim or compress it under ${MAX_UPLOAD_LABEL} (or upgrade to Pro for larger uploads).`,
+      );
       return;
     }
     if (!selectedProtocolId) {
@@ -222,6 +237,7 @@ export function CollectorPortal({
           protocol_id: selectedProtocolId,
           filename: selectedFile.name,
           contentType,
+          size: selectedFile.size,
         }),
       });
 
@@ -233,7 +249,9 @@ export function CollectorPortal({
       };
 
       if (!presignRes.ok || !presignBody.uploadUrl || !presignBody.r2_raw_key) {
-        throw new Error(presignBody.error ?? "Could not prepare R2 upload URL.");
+        throw new Error(
+          presignBody.error ?? "Could not prepare Supabase Storage upload URL.",
+        );
       }
 
       setUploadPhase("uploading");
@@ -258,7 +276,8 @@ export function CollectorPortal({
 
       if (insertError || !insertedClip) {
         throw new Error(
-          insertError?.message ?? "File uploaded to R2, but clip record insert failed.",
+          insertError?.message ??
+            "File uploaded to Supabase Storage, but clip record insert failed.",
         );
       }
 
@@ -357,7 +376,7 @@ export function CollectorPortal({
         <section className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-5 lg:col-span-5">
           <h2 className="text-sm font-semibold text-zinc-100">Upload Raw MP4</h2>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Uploads directly to Cloudflare R2 and registers the clip for Auto-QA.
+            Uploads directly to Supabase Storage (max {MAX_UPLOAD_LABEL} on Free plan) and registers the clip for Auto-QA.
           </p>
 
           <div className="mt-4 space-y-4">
@@ -436,7 +455,7 @@ export function CollectorPortal({
                     Drop an MP4 file here, or click to browse
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                    Recommended: 1080p+, 30 FPS, steady lighting
+                    Max {MAX_UPLOAD_LABEL} on Free plan · 1080p+, 30 FPS
                   </p>
                 </>
               )}
@@ -447,9 +466,9 @@ export function CollectorPortal({
                 <div className="flex items-center justify-between font-mono text-[11px]">
                   <span className="text-zinc-300">
                     {uploadPhase === "presigning"
-                      ? "Requesting presigned URL..."
+                      ? "Requesting signed upload URL..."
                       : uploadPhase === "uploading"
-                        ? "Uploading to R2..."
+                        ? "Uploading to Supabase Storage..."
                         : uploadPhase === "saving"
                           ? "Registering clip..."
                           : "Complete"}
@@ -640,7 +659,7 @@ export function CollectorPortal({
           <table className="w-full min-w-[780px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-zinc-800 bg-zinc-950/70 text-[10px] uppercase tracking-wider text-zinc-500">
-                <th className="px-4 py-2.5 font-medium">File / R2 Key</th>
+                <th className="px-4 py-2.5 font-medium">File / Storage Key</th>
                 <th className="px-4 py-2.5 font-medium">Protocol</th>
                 <th className="px-4 py-2.5 font-medium">Duration</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>

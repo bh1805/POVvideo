@@ -1,8 +1,5 @@
-import { GetObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { NextResponse, type NextRequest } from "next/server";
-import { isUserRole } from "@/lib/constants";
-import { getR2Config } from "@/lib/r2";
+import { isUserRole, STORAGE_BUCKET } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -10,11 +7,18 @@ export const dynamic = "force-dynamic";
 
 const SIGN_EXPIRES_SEC = 3600;
 
+const UUID_PREFIX_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
+
 function isSafeMediaKey(key: string): boolean {
   if (!key || key.startsWith("/") || key.includes("..") || key.includes("\\")) {
     return false;
   }
-  return key.startsWith("raw/") || key.startsWith("proxies/");
+  return (
+    UUID_PREFIX_REGEX.test(key) ||
+    key.startsWith("proxies/") ||
+    key.startsWith("raw/")
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -72,17 +76,19 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const { client, bucket } = getR2Config();
-    const command = new GetObjectCommand({
-      Bucket: bucket,
-      Key: key,
-    });
-    const url = await getSignedUrl(client, command, {
-      expiresIn: SIGN_EXPIRES_SEC,
-    });
+    const { data, error } = await supabase.storage
+      .from(STORAGE_BUCKET)
+      .createSignedUrl(key, SIGN_EXPIRES_SEC);
+
+    if (error || !data?.signedUrl) {
+      return NextResponse.json(
+        { error: error?.message ?? "Failed to sign media URL" },
+        { status: 500 },
+      );
+    }
 
     return NextResponse.json({
-      url,
+      url: data.signedUrl,
       key,
       expiresIn: SIGN_EXPIRES_SEC,
     });
