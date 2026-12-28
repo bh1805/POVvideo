@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { ROLE_HOME, isUserRole } from "@/lib/constants";
@@ -58,9 +59,15 @@ export default async function LoginPage() {
           </Suspense>
         </div>
 
-        <p className="mt-6 text-center font-mono text-[11px] text-zinc-600">
-          Phase 2 Internal Ops Console
-        </p>
+        <div className="mt-6 flex flex-col items-center gap-2 text-center font-mono text-[11px] text-zinc-600">
+          <p>Phase 2 Internal Ops Console</p>
+          <Link
+            href="/showcase"
+            className="text-zinc-400 transition-colors hover:text-zinc-200"
+          >
+            Robotics lab? View public dataset showcase →
+          </Link>
+        </div>
       </div>
     </main>
   );

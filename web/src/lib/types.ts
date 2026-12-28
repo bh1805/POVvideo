@@ -71,6 +71,61 @@ export type AnnotationRow = {
   created_at: string;
 };
 
+export type PilotResolution = "720p" | "1080p" | "1440p" | "4k";
+export type PilotDeliveryFormat =
+  | "parquet_mp4"
+  | "webdataset"
+  | "lerobot_v2"
+  | "custom";
+export type PilotLeadStatus =
+  | "new"
+  | "reviewing"
+  | "scoped"
+  | "accepted"
+  | "archived";
+
+export type PilotLeadRow = {
+  id: string;
+  lab_name: string;
+  contact_name: string;
+  contact_email: string;
+  vertical: string;
+  target_hours: number;
+  min_resolution: PilotResolution;
+  min_fps: 24 | 30 | 60;
+  delivery_format: PilotDeliveryFormat;
+  use_case_notes: string;
+  status: PilotLeadStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PublicShowcaseProtocol = {
+  id: string;
+  title: string;
+  vertical: string;
+  min_fps: number;
+  min_height: number;
+  min_hand_visibility_pct: number;
+  max_blur_fail_pct: number;
+  allowed_verbs: string[];
+  instructions_md: string;
+};
+
+export type PublicShowcaseSnapshot = {
+  generated_at: string;
+  active_protocols: number;
+  total_clips: number;
+  ready_or_in_pipeline_clips: number;
+  approved_clips: number;
+  approved_hours: number;
+  total_annotations: number;
+  unique_verbs: number;
+  avg_hand_visibility_pct: number | null;
+  avg_blur_fail_pct: number | null;
+  protocols: PublicShowcaseProtocol[];
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -209,12 +264,48 @@ export type Database = {
           },
         ];
       };
+      pilot_leads: {
+        Row: PilotLeadRow;
+        Insert: {
+          id?: string;
+          lab_name: string;
+          contact_name: string;
+          contact_email: string;
+          vertical: string;
+          target_hours?: number;
+          min_resolution?: PilotResolution;
+          min_fps?: 24 | 30 | 60;
+          delivery_format?: PilotDeliveryFormat;
+          use_case_notes?: string;
+          status?: PilotLeadStatus;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          lab_name?: string;
+          contact_name?: string;
+          contact_email?: string;
+          vertical?: string;
+          target_hours?: number;
+          min_resolution?: PilotResolution;
+          min_fps?: 24 | 30 | 60;
+          delivery_format?: PilotDeliveryFormat;
+          use_case_notes?: string;
+          status?: PilotLeadStatus;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
       claim_next_clip: {
         Args: { p_annotator_id: string };
         Returns: ClipRow[];
+      };
+      get_public_showcase_snapshot: {
+        Args: Record<string, never>;
+        Returns: PublicShowcaseSnapshot;
       };
     };
     Enums: Record<string, never>;
