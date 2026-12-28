@@ -1,0 +1,223 @@
+export type UserRole = "admin" | "qa" | "annotator" | "collector";
+
+export type ClipStatus =
+  | "uploaded"
+  | "processing"
+  | "pre_qa_failed"
+  | "ready_for_annotation"
+  | "in_annotation"
+  | "in_qa"
+  | "approved"
+  | "rejected";
+
+export type HandUsed = "left" | "right" | "both";
+export type AnnotationOutcome = "success" | "failure" | "recovery";
+
+export type ProfileRow = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: UserRole;
+  rate_per_accepted_hour_usd: number;
+  active: boolean;
+  created_at: string;
+};
+
+export type ProtocolRow = {
+  id: string;
+  title: string;
+  vertical: string;
+  instructions_md: string;
+  min_fps: number;
+  min_height: number;
+  min_hand_visibility_pct: number;
+  max_blur_fail_pct: number;
+  allowed_verbs: string[];
+  active: boolean;
+  created_at: string;
+};
+
+export type ClipRow = {
+  id: string;
+  protocol_id: string | null;
+  collector_id: string | null;
+  r2_raw_key: string;
+  r2_proxy_key: string | null;
+  duration_sec: number | null;
+  fps: number | null;
+  width: number | null;
+  height: number | null;
+  status: ClipStatus;
+  qa_metrics: Record<string, unknown>;
+  rejection_reason: string | null;
+  assigned_annotator_id: string | null;
+  reviewed_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AnnotationRow = {
+  id: string;
+  clip_id: string;
+  annotator_id: string | null;
+  start_sec: number;
+  end_sec: number;
+  subtask_label: string;
+  action_verb: string;
+  target_object: string;
+  hand_used: HandUsed;
+  outcome: AnnotationOutcome;
+  notes: string | null;
+  created_at: string;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: {
+        Row: ProfileRow;
+        Insert: {
+          id: string;
+          email: string;
+          full_name?: string | null;
+          role: UserRole;
+          rate_per_accepted_hour_usd?: number;
+          active?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          email?: string;
+          full_name?: string | null;
+          role?: UserRole;
+          rate_per_accepted_hour_usd?: number;
+          active?: boolean;
+        };
+        Relationships: [];
+      };
+      protocols: {
+        Row: ProtocolRow;
+        Insert: {
+          id?: string;
+          title: string;
+          vertical: string;
+          instructions_md: string;
+          min_fps?: number;
+          min_height?: number;
+          min_hand_visibility_pct?: number;
+          max_blur_fail_pct?: number;
+          allowed_verbs: string[];
+          active?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          title?: string;
+          vertical?: string;
+          instructions_md?: string;
+          min_fps?: number;
+          min_height?: number;
+          min_hand_visibility_pct?: number;
+          max_blur_fail_pct?: number;
+          allowed_verbs?: string[];
+          active?: boolean;
+        };
+        Relationships: [];
+      };
+      clips: {
+        Row: ClipRow;
+        Insert: {
+          id?: string;
+          protocol_id?: string | null;
+          collector_id?: string | null;
+          r2_raw_key: string;
+          r2_proxy_key?: string | null;
+          duration_sec?: number | null;
+          fps?: number | null;
+          width?: number | null;
+          height?: number | null;
+          status?: ClipStatus;
+          qa_metrics?: Record<string, unknown>;
+          rejection_reason?: string | null;
+          assigned_annotator_id?: string | null;
+          reviewed_by_id?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          protocol_id?: string | null;
+          r2_proxy_key?: string | null;
+          duration_sec?: number | null;
+          fps?: number | null;
+          width?: number | null;
+          height?: number | null;
+          status?: ClipStatus;
+          qa_metrics?: Record<string, unknown>;
+          rejection_reason?: string | null;
+          assigned_annotator_id?: string | null;
+          reviewed_by_id?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "clips_protocol_id_fkey";
+            columns: ["protocol_id"];
+            isOneToOne: false;
+            referencedRelation: "protocols";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "clips_collector_id_fkey";
+            columns: ["collector_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      annotations: {
+        Row: AnnotationRow;
+        Insert: {
+          id?: string;
+          clip_id: string;
+          annotator_id?: string | null;
+          start_sec: number;
+          end_sec: number;
+          subtask_label: string;
+          action_verb: string;
+          target_object: string;
+          hand_used: HandUsed;
+          outcome: AnnotationOutcome;
+          notes?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          start_sec?: number;
+          end_sec?: number;
+          subtask_label?: string;
+          action_verb?: string;
+          target_object?: string;
+          hand_used?: HandUsed;
+          outcome?: AnnotationOutcome;
+          notes?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "annotations_clip_id_fkey";
+            columns: ["clip_id"];
+            isOneToOne: false;
+            referencedRelation: "clips";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: {
+      claim_next_clip: {
+        Args: { p_annotator_id: string };
+        Returns: ClipRow[];
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
